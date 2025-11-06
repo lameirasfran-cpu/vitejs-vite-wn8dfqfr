@@ -1,0 +1,140 @@
+{
+  "name": "green-chess",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "chess.js": "^1.0.0",
+    "react": "^18.2.0",
+    "react-chessboard": "^3.3.2",
+    "react-dom": "^18.2.0",
+    "react-scripts": "5.0.1",
+    "react-speech-recognition": "^3.10.0",
+    "stockfish": "^11.0.0"
+  },
+  "scripts": {
+    "start": "react-scripts start",
+    "build": "react-scripts build",
+    "test": "react-scripts test",
+    "eject": "react-scripts eject"
+  }
+}
+// Carga el motor Stockfish desde npm o web worker
+import Stockfish from "stockfish";
+
+let engine = null;
+
+export function initStockfish(onMessage) {
+  engine = Stockfish();
+  engine.onmessage = (event) => {
+    if (typeof event === "string") {
+      onMessage(event);
+    } else if (event.data) {
+      onMessage(event.data);
+    }
+  };
+  return engine;
+}
+
+export function getBestMove(fen, callback) {
+  if (!engine) return;
+
+  engine.postMessage("ucinewgame");
+  engine.postMessage(`position fen ${fen}`);
+  engine.postMessage("go depth 15");
+
+  engine.onmessage = (line) => {
+    if (line.includes("bestmove")) {
+      const move = line.split("bestmove ")[1].split(" ")[0];
+      callback(move);
+    }
+  };
+}
+import React, { useState, useEffect } from "react";
+import SpeechRecognition, { useSpeechRecognition } from "react-speech-recognition";
+import { Chess } from "chess.js";
+import { Chessboard } from "react-chessboard";
+import { initStockfish, getBestMove } from "./stockfish";
+
+const synth = window.speechSynthesis;
+
+function speak(text) {
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "es-MX";
+  synth.speak(utterance);
+}
+
+export default function App() {
+  const [game, setGame] = useState(new Chess());
+  const [status, setStatus] = useState("Esperando comando de voz...");
+  const { transcript, listening, resetTranscript } = useSpeechRecognition();
+
+  useEffect(() => {
+    if (!SpeechRecognition.browserSupportsSpeechRecognition()) {
+      alert("Tu navegador no soporta reconocimiento de voz.");
+    }
+    initStockfish(console.log);
+  }, []);
+
+  useEffect(() => {
+    if (transcript) {
+      procesarComando(transcript.toLowerCase());
+    }
+  }, [transcript]);
+
+  function moverJugador(move) {
+    const gameCopy = new Chess(game.fen());
+    try {
+      gameCopy.move(move);
+      setGame(gameCopy);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function procesarComando(texto) {
+    resetTranscript();
+    const regex = /([a-h][1-8]).*([a-h][1-8])/;
+    const match = texto.match(regex);
+
+    if (match) {
+      const [_, from, to] = match;
+      const exito = moverJugador({ from, to });
+      if (exito) {
+        speak(`Movimiento ${from} a ${to}`);
+        setStatus(`Tú moviste de ${from} a ${to}`);
+        // turno de la IA
+        getBestMove(game.fen(), (bestMove) => {
+          const aiMove = { from: bestMove.slice(0, 2), to: bestMove.slice(2, 4) };
+          const gameCopy = new Chess(game.fen());
+          gameCopy.move(aiMove);
+          setGame(gameCopy);
+          speak(`La computadora mueve de ${aiMove.from} a ${aiMove.to}`);
+        });
+      } else {
+        speak("Movimiento ilegal. Intenta de nuevo.");
+        setStatus("Movimiento ilegal.");
+      }
+    } else {
+      speak("No entendí el movimiento.");
+      setStatus("No se reconoció el comando.");
+    }
+  }
+
+  return (
+    <div className="App" style={{ textAlign: "center", padding: "20px" }}>
+      <h1>♟️ Green Chess 🌿</h1>
+      <Chessboard position={game.fen()} boardWidth={350} />
+      <p>{status}</p>
+      <button
+        onClick={() =>
+          SpeechRecognition.startListening({ continuous: false, language: "es-MX" })
+        }
+      >
+        🎤 {listening ? "Escuchando..." : "Hablar"}
+      </button>
+      <p style={{ marginTop: "10px" }}>Transcripción: {transcript}</p>
+    </div>
+  );
+}
+
